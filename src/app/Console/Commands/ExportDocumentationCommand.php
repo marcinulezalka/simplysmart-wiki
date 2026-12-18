@@ -14,24 +14,31 @@ declare(strict_types=1);
 namespace Simplysmart\Wiki\Console\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Contracts\View\Factory;
 use Illuminate\Filesystem\Filesystem;
+use Simplysmart\Polygon\Contracts\CurrentZone;
+use Simplysmart\Polygon\Contracts\ZoneRegistry;
 use Simplysmart\Polygon\Documentation\DocumentationGroup;
 use Simplysmart\Polygon\Documentation\DocumentationItem;
 use Simplysmart\Polygon\Documentation\DocumentationPage;
+use Simplysmart\Polygon\Documentation\DocumentationScreen;
 use Simplysmart\Polygon\Documentation\DocumentationSource;
 use Simplysmart\Polygon\Documentation\DocumentationSources;
+use Simplysmart\Polygon\Documentation\DocumentationSystem;
 use Simplysmart\Polygon\Documentation\RenderedPage;
+use Simplysmart\Polygon\Zones\ZoneDefinition;
 use Simplysmart\Wiki\Documentation\LivePageLoader;
 
 /**
  * Eksportuje strony Wiki/Docs/Preview każdego zarejestrowanego źródła (`Documentation\DocumentationSources::all()`,
  * polygon) do statycznych artefaktów: `--format=json` (domyślny, czytany przez `Documentation\StaticPageLoader`
- * polygonu na produkcji) i/albo `--format=md,html` (publikacja zewnętrzna, samodzielna, bez aplikacji —
- * `README.md` tej paczki).
+ * polygonu na produkcji), `--format=columns` (domyślny też, czytany przez `Documentation\StaticColumnsRenderer`
+ * polygonu — całe `.pg-doc__columns`, osobno na każdą rzeczywistą strefę z dokumentacją, bo spis boczny niesie jej
+ * adresy) i/albo `--format=md,html` (publikacja zewnętrzna, samodzielna, bez aplikacji — `README.md` tej paczki).
  */
 final class ExportDocumentationCommand extends Command
 {
-    protected $signature = 'wiki:export {--source= : Eksportuj tylko źródło o tym kluczu} {--format=json : json,md,html albo all}';
+    protected $signature = 'wiki:export {--source= : Eksportuj tylko źródło o tym kluczu} {--format=json,columns : json,columns,md,html albo all}';
 
     protected $description = 'Eksportuje strony dokumentacji do statycznych artefaktów (docs-static/, opcjonalnie docs-publish/).';
 
@@ -43,6 +50,10 @@ final class ExportDocumentationCommand extends Command
         private readonly DocumentationSources $sources,
         private readonly LivePageLoader $loader,
         private readonly Filesystem $files,
+        private readonly DocumentationScreen $screen,
+        private readonly Factory $views,
+        private readonly CurrentZone $currentZone,
+        private readonly ZoneRegistry $zones,
     ) {
         parent::__construct();
     }
@@ -50,7 +61,8 @@ final class ExportDocumentationCommand extends Command
     public function handle(): int
     {
         $formats = $this->formats();
-        $only = $this->option('source');
+        $raw = $this->option('source');
+        $only = is_string($raw) ? $raw : null;
         $written = 0;
 
         foreach ($this->sources->all() as $source) {
@@ -59,6 +71,10 @@ final class ExportDocumentationCommand extends Command
             }
 
             $written += $this->exportSource($source, $formats);
+        }
+
+        if (in_array('columns', $formats, true)) {
+            $written += $this->exportColumns($only);
         }
 
         $this->info("Wyeksportowano {$written} stron(y) [" . implode(',', $formats) . '].');
@@ -72,9 +88,9 @@ final class ExportDocumentationCommand extends Command
     private function formats(): array
     {
         $raw = $this->option('format');
-        $option = is_string($raw) ? $raw : 'json';
+        $option = is_string($raw) ? $raw : 'json,columns';
 
-        return $option === 'all' ? ['json', 'md', 'html'] : array_values(array_filter(array_map('trim', explode(',', $option))));
+        return $option === 'all' ? ['json', 'columns', 'md', 'html'] : array_values(array_filter(array_map('trim', explode(',', $option))));
     }
 
     /**
@@ -108,6 +124,62 @@ final class ExportDocumentationCommand extends Command
         }
 
         return $count;
+    }
+
+    /**
+     * Kolumny (sidebar + treść + spis treści strony) osobno na każdą rzeczywistą strefę z dokumentacją
+     * (ZoneDefinition::hasScreens() — ten sam warunek, pod którym Zones\ZoneRouteRegistrar w ogóle rejestruje jej
+     * trasy dokumentacji): adresy w spisie bocznym (Documentation\DocumentationUrls::page()) idą przez bieżącą
+     * strefę żądania, więc ta sama treść ma inny, poprawny adres w każdej strefie — nie da się ich zapiec wspólnie.
+     * `CurrentZone::within()` wiąże na czas renderowania strefę, którą normalnie ustawia middleware UseZone przy
+     * żywym żądaniu (tu go nie ma — to komenda konsolowa).
+     */
+    private function exportColumns(?string $only): int
+    {
+        $count = 0;
+
+        foreach ($this->liveZones() as $zone) {
+            $count += $this->currentZone->within($zone, fn(): int => $this->exportColumnsInZone($zone, $only));
+        }
+
+        return $count;
+    }
+
+    /**
+     * @return list<ZoneDefinition>
+     */
+    private function liveZones(): array
+    {
+        return array_values(array_filter($this->zones->all(), static fn(ZoneDefinition $zone): bool => $zone->hasScreens()));
+    }
+
+    private function exportColumnsInZone(ZoneDefinition $zone, ?string $only): int
+    {
+        $count = 0;
+
+        foreach (DocumentationSystem::cases() as $system) {
+            foreach ($this->sources->visible($system, $zone->name) as $source) {
+                if ($only !== null && $source->key !== $only) {
+                    continue;
+                }
+
+                foreach ($source->files() as $slug => $file) {
+                    $page = new DocumentationPage($source, $slug, $file);
+                    $html = $this->views->make('polygon::documentation.columns', $this->screen->data($page, $zone->name))->render();
+
+                    $this->writeIfChanged($this->columnsPath($source, $zone->name, $slug), $html);
+
+                    $count++;
+                }
+            }
+        }
+
+        return $count;
+    }
+
+    private function columnsPath(DocumentationSource $source, string $zone, string $slug): string
+    {
+        return dirname($source->path) . '/' . self::STATIC_DIRECTORY . '/' . $source->system->value . '/' . $zone . '/' . $slug . '.html';
     }
 
     private function writeJson(DocumentationSource $source, string $slug, RenderedPage $rendered): void
