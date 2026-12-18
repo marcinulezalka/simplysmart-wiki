@@ -1,0 +1,81 @@
+{
+    "$schema": "https://getcomposer.org/schema.json",
+    "name": "simplysmart/wiki",
+    "type": "library",
+    "description": "Wiki: deweloperski silnik renderowania Wiki/Docs/Preview dla simplysmart/polygon (Markdown, żywy podgląd, eksport statyczny) — nigdy nie instalowany na produkcji.",
+    "keywords": [
+        "simplysmart",
+        "polygon",
+        "wiki",
+        "documentation",
+        "markdown",
+        "dev"
+    ],
+    "homepage": "https://github.com/marcinulezalka/simplysmart-wiki",
+    "license": "proprietary",
+    "authors": [
+        {
+            "name": "Marcin Ulezalka",
+            "email": "marcin.ulezalka@simplysmart.pl",
+            "role": "Founder"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/marcinulezalka/simplysmart-wiki/issues",
+        "source": "https://github.com/marcinulezalka/simplysmart-wiki"
+    },
+    "require": {
+        "php": "^8.4",
+        "laravel/framework": "^13.0",
+        "league/commonmark": "^2.7",
+        "simplysmart/polygon": "@dev"
+    },
+    "require-dev": {
+        "fakerphp/faker": "^1.23",
+        "laravel/pint": "^1.27",
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^12.5"
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../polygon",
+            "options": {
+                "symlink": true
+            }
+        }
+    ],
+    "autoload": {
+        "psr-4": {
+            "Simplysmart\\Wiki\\": "src/app/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Simplysmart\\Wiki\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "lint": "pint --test",
+        "format": "pint",
+        "analyse": "phpstan analyse --memory-limit=512M",
+        "test": "phpunit",
+        "check": [
+            "@lint",
+            "@analyse",
+            "@test"
+        ]
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Simplysmart\\Wiki\\Providers\\WikiServiceProvider"
+            ]
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}
